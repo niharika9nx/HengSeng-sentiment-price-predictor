@@ -1,7 +1,10 @@
 """Step 3: score text from -1 (bearish) to +1 (bullish) and build daily features."""
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -38,10 +41,28 @@ def transformer_scores(texts: list[str], model: str, batch_size: int, max_tokens
     hf_logging.set_verbosity_error()
     classify = pipeline("text-classification", model=model, top_k=None, truncation=True, max_length=max_tokens)
     scores = []
-    for result in classify(texts, batch_size=batch_size):
-        p = {r["label"].lower(): r["score"] for r in result}
-        scores.append(p["positive"] - p["negative"])
+    for start in range(0, len(texts), batch_size):
+        for result in classify(texts[start:start + batch_size], batch_size=batch_size):
+            p = {r["label"].lower(): r["score"] for r in result}
+            scores.append(p["positive"] - p["negative"])
+        if start and start // batch_size % 20 == 0:
+            log.info("  scored %d of %d texts", len(scores), len(texts))
     return np.array(scores, dtype=float)
+
+
+def cached_transformer_scores(texts: list[str], cache: Path, model: str, batch_size: int, max_tokens: int) -> np.ndarray:
+    """Score each distinct text once, ever. The same Telegram post often names several
+    stocks, and most texts come back on the next run."""
+    key = {t: hashlib.sha256(f"{model}|{max_tokens}|{t}".encode()).hexdigest() for t in set(texts)}
+    known = json.loads(cache.read_text(encoding="utf-8")) if cache.exists() else {}
+    # Similar lengths together: a batch is padded to its longest text.
+    todo = sorted((t for t in key if key[t] not in known), key=len)
+    if todo:
+        log.info("Scoring %d new texts (%d already cached)", len(todo), len(key) - len(todo))
+        for t, x in zip(todo, transformer_scores(todo, model, batch_size, max_tokens)):
+            known[key[t]] = round(float(x), 6)
+        cache.write_text(json.dumps(known), encoding="utf-8")
+    return np.array([known[key[t]] for t in texts], dtype=float)
 
 
 def score_texts(cfg: Config, texts: list[str], engine: str) -> tuple[np.ndarray, str]:
@@ -50,8 +71,8 @@ def score_texts(cfg: Config, texts: list[str], engine: str) -> tuple[np.ndarray,
     if engine == "hf" and texts:
         s = cfg.ini["sentiment"]
         try:
-            return (transformer_scores(texts, s["hf_model"], s.getint("batch_size"), s.getint("max_tokens")),
-                    s["hf_model"])
+            return (cached_transformer_scores(texts, cfg.processed_dir / "sentiment_cache.json", s["hf_model"],
+                                              s.getint("batch_size"), s.getint("max_tokens")), s["hf_model"])
         except (ImportError, OSError, ValueError, RuntimeError) as exc:
             log.warning("Transformer unavailable (%s: %s). Using the lexicon scorer instead.",
                         type(exc).__name__, exc)
@@ -75,6 +96,11 @@ def score_all(cfg: Config, posts: pd.DataFrame, news: pd.DataFrame, engine: str)
     news_text = news["title"].fillna("") + ". " + news["text"].fillna("").str.slice(0, 600)
     scores, used = score_texts(cfg, posts["text"].tolist() + news_text.tolist(), engine)
     posts["sentiment"], news["sentiment"] = scores[:len(posts)], scores[len(posts):]
+    # Where readers voted bullish or bearish, use their verdict instead of the text score.
+    posts["text_sentiment"] = posts["sentiment"]
+    baseline = {s.key: s.vote_baseline for e in cfg.exchanges for s in e.sources}
+    votes = pd.to_numeric(posts["crowd_vote"], errors="coerce") - posts["source_key"].map(baseline).astype(float)
+    posts["sentiment"] = votes.clip(-1, 1).fillna(posts["sentiment"])
     posts["weight"] = engagement_weight(posts)
     return posts, news, used
 

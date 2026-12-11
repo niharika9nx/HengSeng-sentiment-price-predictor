@@ -16,11 +16,13 @@ PLACEHOLDER_MARKERS = ("your_", "placeholder", "changeme")
 @dataclass(frozen=True)
 class Source:
     key: str
-    kind: str  # lihkg | naver | telegram: selects the input builder and the parser
+    kind: str  # aastocks | lihkg | naver | telegram: selects the input builder and the parser
     label: str
     actor_id: str
     max_items: int
     channels: tuple[str, ...] = ()
+    min_votes: int = 0
+    vote_baseline: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -90,7 +92,8 @@ def load_config(
     def source(key: str) -> Source:
         s = ini[f"source:{key}"]
         return Source(key, s["kind"], s["label"], s["actor_id"], s.getint("max_items"),
-                      _split(s.get("channels", "")))
+                      _split(s.get("channels", "")), s.getint("min_votes", 0),
+                      s.getfloat("vote_baseline", 0.0))
 
     tickers = []
     for section in (s for s in ini.sections() if s.startswith("exchange:")):

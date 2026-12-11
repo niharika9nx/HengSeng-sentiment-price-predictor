@@ -85,3 +85,31 @@ def test_scraped_text_is_escaped_in_the_report():
     news = pd.DataFrame({"ticker": ["A"], "sentiment": [0.1], "timestamp_utc": [1], "title": ["<b>hi"], "url": ["javascript:alert(1)"]})
     html = reporting.evidence(s, posts, news)
     assert "<script>" not in html and "javascript:" not in html and "&lt;b&gt;hi" in html
+
+
+def test_votes_replace_text_scores_relative_to_the_usual_level(cfg):
+    posts = pd.DataFrame({"text": ["大跌", "大跌"], "source_key": ["aastocks", "aastocks"], "crowd_vote": [0.5, None],
+                          "likes": 1, "reposts": 0, "views": 0, "author_followers": 0})
+    news = pd.DataFrame({"title": [], "text": []}, dtype=object)
+    scored, _, _ = sentiment.score_all(cfg, posts, news, "lexicon")
+    assert scored["sentiment"].iloc[0] == pytest.approx(0.2) and scored["sentiment"].iloc[1] < 0
+
+
+def test_closed_sessions_are_not_logged_as_predictions(cfg):
+    p = pd.DataFrame({"ticker": ["0700.HK", "005930.KS"], "expected_session": pd.to_datetime(["2026-12-14"] * 2)})
+    at = lambda t: list(model.still_open(cfg, p, pd.Timestamp(t, tz="UTC"))["ticker"])
+    assert at("2026-12-14 06:00") == ["0700.HK", "005930.KS"]
+    assert at("2026-12-14 07:00") == ["0700.HK"]  # Seoul has closed, Hong Kong has not
+    assert at("2026-12-14 09:00") == []
+
+
+def test_each_distinct_text_is_scored_once(cfg, monkeypatch):
+    seen = []
+    def fake(texts, *_):
+        seen.extend(texts)
+        return np.array([len(t) / 10 for t in texts])
+    monkeypatch.setattr(sentiment, "transformer_scores", fake)
+    first, _ = sentiment.score_texts(cfg, ["ccc", "a", "ccc"], "hf")
+    again, _ = sentiment.score_texts(cfg, ["a", "bb", "ccc"], "hf")
+    assert np.allclose(first, [.3, .1, .3]) and np.allclose(again, [.1, .2, .3])
+    assert seen == ["a", "ccc", "bb"]

@@ -114,3 +114,26 @@ def test_capped_sources_are_flagged_with_a_daily_rate(cfg, ticker):
     assert list(cov["capped"]) == [True, False]
     assert cov["posts_per_day"].iloc[0] == pytest.approx(2 * naver.max_items)
     assert cov["days_covered"].iloc[0] == pytest.approx(0.5)
+
+
+def test_blank_last_bar_is_repaired_only_from_a_closing_quote(ticker):
+    t = ticker("0700.HK")
+    days = pd.DatetimeIndex(["2026-12-10", "2026-12-11"], tz="Asia/Hong_Kong")
+    raw = pd.DataFrame({"Open": [1.0, np.nan], "High": [1.0, np.nan], "Low": [1.0, np.nan], "Close": [1.0, np.nan],
+                        "Volume": [5, 6]}, index=days)
+    quote = lambda when: {"open": 2.0, "high": 4.0, "low": 1.5, "close": 3.0, "time": pd.Timestamp(when, tz="Asia/Hong_Kong")}
+    assert ingestion.repair_last_bar(raw, t, quote("2026-12-11 16:08"))["Close"].iloc[-1] == 3.0
+    for stale in ("2026-12-11 15:10", "2026-12-10 16:08"):
+        assert np.isnan(ingestion.repair_last_bar(raw, t, quote(stale))["Close"].iloc[-1])
+
+
+@pytest.mark.parametrize("now_utc, last, missing", [
+    ("2026-12-11 16:00", "2026-12-10", "2026-12-11"),
+    ("2026-12-11 16:00", "2026-12-11", None),
+    ("2026-12-11 06:00", "2026-12-10", None),   # the market is still open
+    ("2026-12-13 03:00", "2026-12-11", None),   # Sunday
+    ("2026-12-14 01:00", "2026-12-11", None),   # Monday morning
+])
+def test_missing_session_is_noticed(ticker, now_utc, last, missing):
+    got = ingestion.missing_session(pd.Timestamp(last), ticker("0700.HK"), pd.Timestamp(now_utc, tz="UTC"), 30)
+    assert got == (pd.Timestamp(missing) if missing else None)

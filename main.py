@@ -11,6 +11,8 @@ import argparse
 import logging
 import sys
 
+import pandas as pd
+
 from src import ingestion, model, processing, reporting, sentiment, technicals
 from src.config_loader import load_api_keys, load_config
 from src.mock_data import write_mock_data
@@ -50,6 +52,8 @@ def main(argv=None) -> int:
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
     logging.basicConfig(level=logging.INFO, format="%(levelname)-7s %(message)s")
+    for handler in logging.getLogger().handlers:  # a level is not enough: model libraries reset it
+        handler.addFilter(lambda record: not record.name.startswith("httpx"))
     for noisy in ("httpx", "httpcore", "apify_client", "yfinance", "matplotlib"):
         logging.getLogger(noisy).setLevel(logging.ERROR)
 
@@ -89,7 +93,11 @@ def main(argv=None) -> int:
     data = model.model_matrix(features)
     oos, metrics = model.evaluate(cfg, data)
     predictions = model.predict_next(cfg, data)
-    track_record = model.update_prediction_log(cfg.reports_dir / "prediction_log.csv", predictions, features)
+    to_log = predictions if args.mock else model.still_open(cfg, predictions, pd.Timestamp.now(tz="UTC"))
+    if len(to_log) < len(predictions):
+        problems.append("Some predictions are for a session that has already closed. They are shown, "
+                        "but not added to the live track record")
+    track_record = model.update_prediction_log(cfg.reports_dir / "prediction_log.csv", to_log, features)
 
     for name, frame in {"scored_posts": posts, "scored_news": news, "features": features,
                         "oos_predictions": oos}.items():

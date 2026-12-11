@@ -57,7 +57,7 @@ def _write_ticker(cfg: Config, t: Ticker, rng: np.random.Generator) -> None:
     for day in pd.date_range(end=ANCHOR, periods=cfg.lookback_days + 1):  # includes weekends
         ret = by_day.get(day, 0.0)
         for s in t.exchange.sources:
-            for _ in range(rng.poisson(popularity if s.kind != "telegram" else 3)):
+            for _ in range(rng.poisson({"telegram": 3, "aastocks": 2}.get(s.kind, popularity))):
                 ts = (day + pd.Timedelta(minutes=int(rng.integers(0, 24 * 60)))).tz_localize(t.exchange.timezone)
                 text = rng.choice(TEXTS[t.exchange.code][_tone(rng, ret)]).format(n=local_name)
                 telegram = s.kind == "telegram"
@@ -65,10 +65,11 @@ def _write_ticker(cfg: Config, t: Ticker, rng: np.random.Generator) -> None:
                     "id": f"{s.key}:mock{len(posts)}", "ticker": t.symbol, "source": s.label,
                     "source_key": s.key, "timestamp": ts.isoformat(), "text": text,
                     "likes": int(rng.pareto(1.5) * 5), "reposts": None,
-                    "views": None if s.kind == "lihkg" else int(rng.pareto(1.2) * 200),
+                    "views": None if s.kind in ("lihkg", "aastocks") else int(rng.pareto(1.2) * 200),
                     "author_followers": int(rng.integers(5_000, 100_000)) if telegram else None,
                     "replies": int(rng.poisson(8)) if s.kind == "lihkg" else None,
                     "holder_verified": bool(rng.random() < 0.5) if s.kind == "naver" else None,
+                    "crowd_vote": round(float(np.clip(rng.normal(0.3 + 8 * ret, 0.2), -1, 1)), 2) if s.kind == "aastocks" else None,
                     "url": None,
                 })
         for _ in range(rng.poisson(1.2)):

@@ -94,10 +94,14 @@ def source_coverage(cfg: Config, posts: pd.DataFrame) -> pd.DataFrame:
         for s in t.exchange.sources:
             own = posts[(posts["ticker"] == t.symbol) & (posts["source_key"] == s.key)].dropna(subset=["timestamp_utc"])
             feed = own["id"].str.split("/").str[0] if s.kind == "telegram" else own["source_key"]
+            # A Telegram limit is shared by every ticker of the exchange, so count across them.
+            whole = posts[posts["source_key"] == s.key].dropna(subset=["timestamp_utc"]).drop_duplicates("id")
+            channel_rows = whole["id"].str.split("/").str[0].value_counts() if s.kind == "telegram" else None
             capped_spans, rate = [], 0.0
-            for _, ts in own.groupby(feed)["timestamp_utc"]:
+            for name, ts in own.groupby(feed)["timestamp_utc"]:
                 span = (ts.max() - ts.min()) / pd.Timedelta(days=1)
-                capped = len(ts) >= s.max_items and span < cfg.lookback_days - 1
+                returned = len(ts) if channel_rows is None else channel_rows[name]
+                capped = returned >= s.max_items and span < cfg.lookback_days - 1
                 if capped:
                     capped_spans.append(span)
                 rate += len(ts) / (max(span, 1 / 24) if capped else cfg.lookback_days)

@@ -118,7 +118,8 @@ def evaluate(cfg: Config, data: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFram
             rows.append(score(f"{kind} (price + sentiment)", actual,
                               walk_forward(cfg, data, FEATURES, kind)["predicted_return"]))
     seen = oos[oos["social_mentions"] > 0]
-    rows.append(score(f"{main}, only days with posts", seen["target_return_next"], seen["predicted_return"]))
+    if len(seen):
+        rows.append(score(f"{main}, only days with posts", seen["target_return_next"], seen["predicted_return"]))
     return oos, pd.DataFrame(rows)
 
 
@@ -134,6 +135,17 @@ def predict_next(cfg: Config, data: pd.DataFrame) -> pd.DataFrame:
     latest["expected_session"] = latest["date"] + pd.offsets.BDay(1)
     return latest[["ticker", "date", "close", "predicted_return", "predicted_close",
                    "predicted_direction", "expected_session"]].reset_index(drop=True)
+
+
+def still_open(cfg: Config, predictions: pd.DataFrame, now_utc: pd.Timestamp) -> pd.DataFrame:
+    """Keep predictions whose session has not closed yet.
+
+    Cached or late prices can make the pipeline "predict" a session that is already over.
+    Logging that as a live prediction would make the track record dishonest."""
+    exchange = {t.symbol: t.exchange for t in cfg.tickers}
+    keep = [pd.Timestamp.combine(r.expected_session.date(), exchange[r.ticker].market_close)
+            .tz_localize(exchange[r.ticker].timezone) > now_utc for r in predictions.itertuples()]
+    return predictions[keep]
 
 
 def update_prediction_log(path: Path, predictions: pd.DataFrame, features: pd.DataFrame) -> pd.DataFrame:
