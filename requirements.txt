@@ -1,0 +1,17 @@
+# Direct dependencies only. Tested on Python 3.13.
+numpy>=2.0
+pandas>=2.2
+scikit-learn>=1.5
+matplotlib>=3.9
+yfinance>=1.0
+apify-client>=3.0
+exa-py>=2.0
+python-dotenv>=1.0
+tzdata
+# Multilingual sentiment model (optional: without these the lexicon scorer is used)
+torch>=2.4
+transformers>=4.45
+sentencepiece
+protobuf
+# Tests
+pytest>=8.0

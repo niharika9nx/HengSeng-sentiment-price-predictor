@@ -1,0 +1,13 @@
+.env
+.env.*
+!.env.example
+__pycache__/
+*.pyc
+.pytest_cache/
+venv/
+.venv/
+.DS_Store
+
+# scraped third-party content and derived data stay local
+data/raw_data/
+data/processed_data/
